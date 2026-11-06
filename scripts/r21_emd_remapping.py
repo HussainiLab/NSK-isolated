@@ -29,21 +29,30 @@ R21 = Path("C:/Users/EphysLaptop/Documents/R21_local")
 CS = R21 / "Cross_Session"
 MATCHED = CS / "crossday_cells_matched.csv"
 CLASS_CSV = R21 / "AS_vs_WT_Analysis" / "data_ppmfixed" / "combined_spatial_coverage_ppmfixed_rigbox.csv"
-OUT = CS / "crossday_emd.csv"
+OUT = CS / ("crossday_emd_64.csv" if int(os.environ.get("R21_EMD_RES", "64")) == 64 else "crossday_emd.csv")
 GRID_T, BORDER_T = 0.548, 0.628   # WT-only population 95th pct (PPM-fixed)
-BIN_CM, NB = 4.0, 10
+RES = int(os.environ.get("R21_EMD_RES", "64"))           # 64 = NSK default (unit_cache64); 10 = legacy 4 cm bins (unit_cache)
+NB = RES
+BIN_CM = 40.0 / NB
+CACHE_DIR = "unit_cache64" if RES == 64 else "unit_cache"
 CENT = (np.arange(NB) + 0.5) * BIN_CM
 YY, XX = np.meshgrid(CENT, CENT, indexing="ij")
 COORDS = np.column_stack([YY.ravel(), XX.ravel()])
-SIGMA, MIN_OCC = 1.0, 0.1   # light smoothing; min smoothed occupancy (s) for a valid bin
+SMOOTHING_FACTOR = 3                                      # same as r21 spatial scores / NSK rate_map
+KERNLEN = int(SMOOTHING_FACTOR * 8); STD = int(0.2 * KERNLEN)
+OCC_THR = 1e-4                                            # NSK: ratemap=0 where normalized smoothed occupancy < 1e-4
 N_PROJ, SEED = 200, 0
+if RES == 64:
+    import cv2
+    from library.maps.map_utils import _gkern
+    GK = _gkern(KERNLEN, STD)
 
 _cache = {}
 
 
 def load_sess(s):
     if s not in _cache:
-        z = np.load(CS / "unit_cache" / f"{s}.npz", allow_pickle=True)
+        z = np.load(CS / CACHE_DIR / f"{s}.npz", allow_pickle=True)
         _cache[s] = {k: z[k] for k in ("occ_full", "occ_h0", "occ_h1", "cnt_full", "cnt_h0", "cnt_h1", "ids")}
         if len(_cache) > 40:
             _cache.pop(next(iter(_cache)))
@@ -51,14 +60,22 @@ def load_sess(s):
 
 
 def rate_map(cnt, occ):
-    c = ndimage.gaussian_filter(cnt, SIGMA, mode="constant")
-    o = ndimage.gaussian_filter(occ, SIGMA, mode="constant")
-    valid = (occ > 0) & (o > MIN_OCC)
-    r = np.where(valid, c / np.where(o > 0, o, 1), 0.0)
-    return r, valid
+    """NSK-style (library/maps/rate_map.py) for RES=64: spike & occupancy maps smoothed with the same Gaussian kernel
+    (cv2.filter2D, kernlen=24, std=4 bins), each normalised by its max, rate = spk/occ where occ >= 1e-4 else 0.
+    RES=10 keeps the earlier light scipy smoothing for comparison."""
+    if RES == 64:
+        o = cv2.filter2D((occ / max(occ.sum(), 1e-9)).astype(np.float64), -1, GK); o = o / max(o.max(), 1e-12)
+        c = cv2.filter2D(cnt.astype(np.float64), -1, GK); c = c / max(c.max(), 1e-12)
+        valid = o >= OCC_THR
+        r = np.where(valid, c / np.where(o > 0, o, 1), 0.0)
+        return r, valid
+    c = ndimage.gaussian_filter(cnt, 1.0, mode="constant"); o = ndimage.gaussian_filter(occ, 1.0, mode="constant")
+    valid = (occ > 0) & (o > 0.1)
+    return np.where(valid, c / np.where(o > 0, o, 1), 0.0), valid
 
 
 def emd(rm_a, va, rm_b, vb):
+    va = va & (rm_a > 0); vb = vb & (rm_b > 0)   # zero-weight bins add nothing to the transport cost
     wa, wb = rm_a[va], rm_b[vb]
     if wa.sum() <= 0 or wb.sum() <= 0 or va.sum() < 5 or vb.sum() < 5:
         return np.nan
