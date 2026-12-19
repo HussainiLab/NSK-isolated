@@ -50,6 +50,14 @@ class SpatialSpikeTrain2D():
         self.apply_speed_filter = bool(input_dict.get('apply_speed_filter', False))
         self.fix_xy_binning = bool(input_dict.get('fix_xy_binning', False))
         self.speed_mask = None
+        # map_frame (opt-in, default None = original per-session extent): (min_x, max_x, min_y, max_y) in this
+        # session's position coordinates. Occupancy and spike maps are binned on exactly this extent whatever
+        # useMinMaxPos says, and arena_size becomes its (height, width). Used for the LEC per-day arena frame.
+        self.map_frame = input_dict.get('map_frame', None)
+        if self.map_frame is not None:
+            fx0, fx1, fy0, fy1 = [float(v) for v in self.map_frame]
+            self.map_frame = (fx0, fx1, fy0, fy1)
+            self.arena_size = (fy1 - fy0, fx1 - fx0)
 
         self.spike_x, self.spike_y, self.new_spike_times = self.get_spike_positions()
 
@@ -282,7 +290,8 @@ class HaftingOccupancyMap():
 
         # sample_mask is None unless the SpatialSpikeTrain2D was built with apply_speed_filter=True (LEC fix)
         valid_occupancy_map, raw_occ, coverage = _temp_occupancy_map(self.spatial_spike_train.position, self.smoothing_factor, interp_size=new_size,  useMinMaxPos=useMinMaxPos,
-                                                                     sample_mask=getattr(self.spatial_spike_train, 'speed_mask', None))
+                                                                     sample_mask=getattr(self.spatial_spike_train, 'speed_mask', None),
+                                                                     frame=getattr(self.spatial_spike_train, 'map_frame', None))
 
         return valid_occupancy_map, raw_occ, coverage
 
@@ -407,7 +416,8 @@ class HaftingSpikeMap():
 
         # spike_map, spike_map_raw = _temp_spike_map(self.spatial_spike_train.x, self.spatial_spike_train.y, self.spatial_spike_train.t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(new_size,new_size))
         spike_map, spike_map_raw = _temp_spike_map_new(self.spatial_spike_train.x, self.spatial_spike_train.y, self.spatial_spike_train.t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=new_size, useMinMaxPos=useMinMaxPos,
-                                                       fix_xy=getattr(self.spatial_spike_train, 'fix_xy_binning', False))
+                                                       fix_xy=getattr(self.spatial_spike_train, 'fix_xy_binning', False),
+                                                       frame=getattr(self.spatial_spike_train, 'map_frame', None))
 
         # for i in range(len(spike_map)):
         #     for j in range(len(spike_map[i])):

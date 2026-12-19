@@ -232,7 +232,7 @@ def _gkern(kernlen: int, std: int) -> np.ndarray:
     gkern2d = np.outer(gkern1d, gkern1d)
     return gkern2d
 
-def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,64), useMinMaxPos=False, sample_mask=None) -> np.ndarray:
+def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,64), useMinMaxPos=False, sample_mask=None, frame=None) -> np.ndarray:
 
     '''
         Computes the position, or occupancy map, which is a 2D numpy array
@@ -269,6 +269,10 @@ def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,
         max_x = [arena_size[1]/2] # width 
         min_y = [-arena_size[0]/2]
         max_y = [arena_size[0]/2] # height
+
+    if frame is not None:
+        # LEC re-analysis (opt-in): fixed binning extent (min_x, max_x, min_y, max_y), e.g. the per-day arena circle
+        min_x, max_x, min_y, max_y = frame
 
     # arena_size = (abs(max_y-min_y), abs(max_x - min_x)) # (height, width)
 
@@ -389,7 +393,7 @@ def _temp_spike_map(pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
 
     return spike_map_smooth, spike_map_raw
    
-def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(64, 64), useMinMaxPos=False, fix_xy=False):
+def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(64, 64), useMinMaxPos=False, fix_xy=False, frame=None):
     kernlen = int(smoothing_factor * 8)
     std = int(0.2 * kernlen)
 
@@ -404,6 +408,9 @@ def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoot
         max_x = [arena_size[1]/2] # width 
         min_y = [-arena_size[0]/2]
         max_y = [arena_size[0]/2] # height
+    if frame is not None:
+        # LEC re-analysis (opt-in): same fixed extent as _temp_occupancy_map(frame=...)
+        min_x, max_x, min_y, max_y = frame
     # print('search here')
     # print(arena_height, arena_width)
     # print(arena_size, min_x, max_x, min_y, max_y)

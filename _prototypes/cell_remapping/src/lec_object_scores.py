@@ -94,9 +94,10 @@ def score_session(rate_map, arena_size, spike_x, spike_y, object_location, pos_e
     """Object-EMD rows for one unit x session.
 
     rate_map: normalised n x n map from HaftingRateMap.get_rate_map(new_size=(n, n)) (unmasked).
-    arena_size: (height, width) cm (SpatialSpikeTrain2D.arena_size). spike_x/spike_y: spike positions used for the
-    map (SpatialSpikeTrain2D.spike_x/.spike_y). pos_extent: (min_x, max_x, min_y, max_y) of the position track
-    (the binning extent; only used by the spike_density_frame fix). object_location: 0/90/180/270/'NO'/None.
+    arena_size: (height, width) cm (SpatialSpikeTrain2D.arena_size; 2R x 2R with a per-day map_frame). spike_x/spike_y:
+    spike positions used for the map (SpatialSpikeTrain2D.spike_x/.spike_y). pos_extent: (min_x, max_x, min_y, max_y)
+    the map was binned on (map_frame, or the track min/max); only used by the spike_density_frame fix.
+    object_location: 0/90/180/270/'NO'/None.
     Returns a list of dicts (one per score x field, as the paper's obj_remapping table).
     """
     h, w = _f(arena_size[0]), _f(arena_size[1])
@@ -126,10 +127,14 @@ def score_session(rate_map, arena_size, spike_x, spike_y, object_location, pos_e
     sx = np.asarray(spike_x, dtype=float).ravel().copy()
     sy = np.asarray(spike_y, dtype=float).ravel().copy()
     if fixes['spike_density_frame']:
-        # map frame: y = distance below the top (max y) edge, x = distance from the left (min x) edge
+        # map frame, through the same transform as the rate map: NSK bins with bin centres at
+        # linspace(max_y, min_y, n) / linspace(min_x, max_x, n), i.e. continuous index = (max_y - y) * (n-1) / (max_y-min_y);
+        # the EMD cm frame (bucket midpoints, reference points) puts index i at (i + 0.5) * H / n.
         min_x, max_x, min_y, max_y = pos_extent
-        dens_y = max_y - sy
-        dens_x = sx - min_x
+        ri = (max_y - sy) * (n - 1) / (max_y - min_y)
+        ci = (sx - min_x) * (n - 1) / (max_x - min_x)
+        dens_y = (ri + 0.5) * h / n
+        dens_x = (ci + 0.5) * w / n
     else:
         # original: shift each axis by |min| of the SPIKE positions (not the track) and keep y pointing up, so
         # the frame is flipped vertically relative to the rate map / object coordinates
