@@ -43,6 +43,13 @@ class SpatialSpikeTrain2D():
         else:
             self.speed_bounds = (0, 100)
 
+        # LEC re-analysis flags (opt-in; both default False = original behaviour).
+        # apply_speed_filter: really drop out-of-bounds samples from occupancy and their spikes (the original
+        #   drop test compares the filtered time vector with a copy of itself, so nothing is dropped;
+        #   PAPER_ANALYSIS_DEFINITIONS.md 1.3). fix_xy_binning: spike-map rows on y, cols on x (1.4).
+        self.apply_speed_filter = bool(input_dict.get('apply_speed_filter', False))
+        self.fix_xy_binning = bool(input_dict.get('fix_xy_binning', False))
+        self.speed_mask = None
 
         self.spike_x, self.spike_y, self.new_spike_times = self.get_spike_positions()
 
@@ -129,6 +136,28 @@ class SpatialSpikeTrain2D():
         # return np.array(self.x)[spike_index], np.array(self.y)[spike_index]
 
         v = _speed2D(self.x, self.y, self.t)
+
+        if getattr(self, 'apply_speed_filter', False):
+            # Fixed path: keep a spike only if its nearest position sample (in the UNFILTERED track) lies inside
+            # the speed bounds (same strict lower < v < upper test as _speed_bins); the spike takes that sample's
+            # position. This is what the m == m2 test below was meant to do (cPost should be the unfiltered t).
+            # Occupancy uses the same mask (HaftingOccupancyMap -> _temp_occupancy_map(sample_mask=...)).
+            vv = np.asarray(v, dtype=float).ravel()
+            mask = (vv > self.speed_bounds[0]) & (vv < self.speed_bounds[1])
+            self.speed_mask = mask
+            tt = np.asarray(self.t, dtype=float).ravel()
+            xx = np.asarray(self.x, dtype=float).ravel()
+            yy = np.asarray(self.y, dtype=float).ravel()
+            st = np.asarray(shuffled_spikes if shuffled_spikes is not None else self.spike_times, dtype=float).ravel()
+            if len(st) == 0 or len(tt) == 0:
+                return np.zeros(0), np.zeros(0), np.zeros(0)
+            j = np.searchsorted(tt, st)
+            j0 = np.clip(j - 1, 0, len(tt) - 1)
+            j1 = np.clip(j, 0, len(tt) - 1)
+            near = np.where(np.abs(tt[j0] - st) <= np.abs(tt[j1] - st), j0, j1)
+            keep = mask[near]
+            return xx[near][keep], yy[near][keep], st[keep]
+
         # print('Using speed bounds {} to {}'.format(self.speed_bounds[0], self.speed_bounds[1]))
         x, y, t = _speed_bins(self.speed_bounds[0], self.speed_bounds[1], v, self.x, self.y, self.t)
 
@@ -251,7 +280,9 @@ class HaftingOccupancyMap():
 
 
 
-        valid_occupancy_map, raw_occ, coverage = _temp_occupancy_map(self.spatial_spike_train.position, self.smoothing_factor, interp_size=new_size,  useMinMaxPos=useMinMaxPos)
+        # sample_mask is None unless the SpatialSpikeTrain2D was built with apply_speed_filter=True (LEC fix)
+        valid_occupancy_map, raw_occ, coverage = _temp_occupancy_map(self.spatial_spike_train.position, self.smoothing_factor, interp_size=new_size,  useMinMaxPos=useMinMaxPos,
+                                                                     sample_mask=getattr(self.spatial_spike_train, 'speed_mask', None))
 
         return valid_occupancy_map, raw_occ, coverage
 
@@ -375,7 +406,8 @@ class HaftingSpikeMap():
         # spike_map = _interpolate_matrix(spike_map, cv2_interpolation_method=cv2.INTER_NEAREST)
 
         # spike_map, spike_map_raw = _temp_spike_map(self.spatial_spike_train.x, self.spatial_spike_train.y, self.spatial_spike_train.t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(new_size,new_size))
-        spike_map, spike_map_raw = _temp_spike_map_new(self.spatial_spike_train.x, self.spatial_spike_train.y, self.spatial_spike_train.t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=new_size, useMinMaxPos=useMinMaxPos)
+        spike_map, spike_map_raw = _temp_spike_map_new(self.spatial_spike_train.x, self.spatial_spike_train.y, self.spatial_spike_train.t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=new_size, useMinMaxPos=useMinMaxPos,
+                                                       fix_xy=getattr(self.spatial_spike_train, 'fix_xy_binning', False))
 
         # for i in range(len(spike_map)):
         #     for j in range(len(spike_map[i])):

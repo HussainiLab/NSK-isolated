@@ -232,7 +232,7 @@ def _gkern(kernlen: int, std: int) -> np.ndarray:
     gkern2d = np.outer(gkern1d, gkern1d)
     return gkern2d
 
-def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,64), useMinMaxPos=False) -> np.ndarray:
+def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,64), useMinMaxPos=False, sample_mask=None) -> np.ndarray:
 
     '''
         Computes the position, or occupancy map, which is a 2D numpy array
@@ -291,6 +291,12 @@ def _temp_occupancy_map(position: Position2D, smoothing_factor, interp_size=(64,
     # print('Generating raw occupancy map...')
     # Generate the raw occupancy map
     for i in range(1, len(pos_t)):
+
+        # LEC re-analysis fix (opt-in, default off = original behaviour): when a speed mask is given, only
+        # samples inside the speed bounds add dwell time. The original never filtered occupancy
+        # (PAPER_ANALYSIS_DEFINITIONS.md 1.3).
+        if sample_mask is not None and not sample_mask[i]:
+            continue
 
         row_index = np.abs(row_values - pos_y[i]).argmin()
         column_index = np.abs(column_values - pos_x[i]).argmin()
@@ -383,7 +389,7 @@ def _temp_spike_map(pos_x: np.ndarray, pos_y: np.ndarray, pos_t: np.ndarray,
 
     return spike_map_smooth, spike_map_raw
    
-def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(64, 64), useMinMaxPos=False):
+def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoothing_factor, interp_size=(64, 64), useMinMaxPos=False, fix_xy=False):
     kernlen = int(smoothing_factor * 8)
     std = int(0.2 * kernlen)
 
@@ -408,8 +414,15 @@ def _temp_spike_map_new(pos_x, pos_y, pos_t, arena_size, spike_x, spike_y, smoot
 
     row_resize, column_resize = interp_size[0], interp_size[1]
     spike_map_raw = np.zeros((row_resize, column_resize))
-    row_values = np.linspace(max_x, min_x, row_resize)
-    column_values = np.linspace(min_y, max_y, column_resize)
+    if fix_xy:
+        # LEC re-analysis fix (opt-in): bin rows on the y extent and columns on the x extent, exactly as the
+        # occupancy map does (_temp_occupancy_map: rows = linspace(max_y, min_y), cols = linspace(min_x, max_x)).
+        row_values = np.linspace(max_y, min_y, row_resize)
+        column_values = np.linspace(min_x, max_x, column_resize)
+    else:
+        # original: rows use the x extent and columns the y extent (x/y binning bug, PAPER_ANALYSIS_DEFINITIONS.md 1.4)
+        row_values = np.linspace(max_x, min_x, row_resize)
+        column_values = np.linspace(min_y, max_y, column_resize)
     row_index = np.abs(row_values[:, np.newaxis] - spike_y).argmin(axis=0)
     column_index = np.abs(column_values[:, np.newaxis] - spike_x).argmin(axis=0)
     # np.add.at(spike_map_raw, (row_index, column_index), 1)

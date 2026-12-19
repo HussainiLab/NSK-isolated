@@ -582,3 +582,46 @@ def quantile_function(qs, cws, xs):
         qs = qs.T
     idx = nx.searchsorted(cws, qs).T
     return nx.take_along_axis(xs, nx.clip(idx, 0, n - 1), axis=0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# LEC re-analysis addition (2026-12-18): vectorised single_point_wasserstein for many points at once.
+# Same arithmetic as single_point_wasserstein(..., use_pos_directly=True) above (map normalised to sum 1 over
+# non-NaN bins, then renormalised inside `ids`; distance = sqrt(dy*dy + dx*dx) from the point to each bin
+# midpoint of _get_ratemap_bucket_midpoints; weighted sum with np.sum in `ids` order). The original evaluates one
+# point per call with a Python map over bins, which is far too slow for ~800 null points x 9 reference points
+# per unit x session. Equality with the original is checked in D:/LEC_sort_test/paper_reanalysis/spatial/test_lec_spatial.py.
+# ---------------------------------------------------------------------------------------------------------------
+def single_point_wasserstein_many(points_yx, rate_map, arena_size, ids=None, density=False, density_map=None, chunk=256):
+    """EMD from the map mass to each point in points_yx (sequence of (y, x) in cm). Returns a float64 array."""
+    pts = np.asarray(points_yx, dtype=np.float64).reshape(-1, 2)
+    if density:
+        assert ids is None, "Cannot pass in ids with density=True"
+        dm = np.asarray(density_map, dtype=np.float64).reshape(-1, 2)
+        w = None; n_density = len(dm)   # original: norm * 1 / len  (= norm / len, left to right)
+        by, bx = dm[:, 0], dm[:, 1]
+    else:
+        y, x = rate_map.shape
+        hmid, wmid = _get_ratemap_bucket_midpoints(arena_size, y, x)
+        rate_map = np.asarray(rate_map)   # keep dtype (flat_disk_mask returns float32, as in the original)
+        total_mass = np.sum(rate_map[rate_map == rate_map])
+        if total_mass != 1:
+            rate_map = rate_map / total_mass
+        if ids is None:
+            rr, cc = np.meshgrid(np.arange(y), np.arange(x), indexing='ij')
+            rr, cc = rr.ravel(), cc.ravel()
+            w = rate_map[rr, cc]
+        else:
+            ids = np.asarray(ids)
+            rr, cc = ids[:, 0], ids[:, 1]
+            w = rate_map[rr, cc] / np.sum(rate_map[rr, cc])
+        by, bx = np.asarray(hmid)[rr], np.asarray(wmid)[cc]
+    out = np.empty(len(pts))
+    for s in range(0, len(pts), chunk):
+        p = pts[s:s + chunk]
+        dy = p[:, 0:1] - by[None, :]
+        dx = p[:, 1:2] - bx[None, :]
+        d = np.sqrt(dy * dy + dx * dx)
+        prod = d / n_density if density else d * w[None, :]
+        out[s:s + chunk] = [np.sum(row) for row in prod]
+    return out

@@ -1,5 +1,6 @@
 import os, sys
 import copy
+import math
 
 # data manipulation
 import numpy as np
@@ -135,7 +136,8 @@ def get_vector_from_map(map_to_use, arena_size, y, x, obj_y, obj_x, mode):
     mag = np.linalg.norm(np.array((obj_y, obj_x)) - np.array((r, c)))
     pt1 = (obj_y, obj_x)
     pt2 = (r, c)
-    angle = np.degrees(np.math.atan2(np.linalg.det([pt1,pt2]),np.dot(pt1,pt2)))
+    # np.math (an alias of the stdlib math module) was removed in NumPy 2; math.atan2 is the same function
+    angle = np.degrees(math.atan2(np.linalg.det([pt1,pt2]),np.dot(pt1,pt2)))
 
     return mag, angle, pt1, pt2
 

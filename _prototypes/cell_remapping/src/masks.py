@@ -227,4 +227,72 @@ def apply_disk_mask(rate_map, settings, cylinder):
         disk_ids = None
 
     return curr, curr_ratemap, disk_ids
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# LEC re-analysis additions (2026-12-18). New functions only; nothing above is changed.
+# ---------------------------------------------------------------------------------------------------------------
+
+LEC_REFERENCE_POINTS = [0, 45, 90, 135, 180, 225, 270, 315, 'NO']
+LEC_INBETWEEN_POINTS = (45, 135, 225, 315)
+
+
+def reference_point_rowcol(var, new_size):
+    """(row, col) of a reference point on an n x n map, in bin-index units (bin centre = integer index).
+
+    0/90/180/270/'NO' are exactly the bins of make_object_ratemap (0 = row 0 = max y after read_pos's y-flip,
+    90 = col n-1, 180 = row n-1, 270 = col 0, 'NO' = (floor(n/2), floor(n/2))).
+    45/135/225/315 (in-between control, Andrew's analysis reconstructed) lie on the SAME circle as the four
+    object points: centre = map centre ((n-1)/2, (n-1)/2) in index units (the disk_mask centre), radius = the
+    distance from that centre to the 0-deg bin (sqrt(((n-1)/2)^2 + 0.5^2) = 15.508 bins for n = 32; all four
+    object bins share it), angle clockwise from 'up' (0) towards 'right' (90). They are continuous positions
+    (not snapped to a bin centre).
+    """
+    if var in (0, 90, 180, 270, 'NO'):
+        _, pos = make_object_ratemap(var, new_size=new_size)
+        return float(pos['y']), float(pos['x'])
+    if var not in LEC_INBETWEEN_POINTS:
+        raise ValueError('unknown reference point {}'.format(var))
+    c = (new_size - 1) / 2.0
+    r0, c0 = reference_point_rowcol(0, new_size)
+    radius = math.hypot(r0 - c, c0 - c)
+    th = math.radians(var)
+    return c - radius * math.cos(th), c + radius * math.sin(th)
+
+
+def reference_point_cm(var, new_size, arena_size):
+    """(obj_y, obj_x) in cm in the frame of _get_ratemap_bucket_midpoints: y = distance from the top edge (row 0),
+    x = distance from the left edge (col 0). For 0/90/180/270/'NO' this is exactly _check_object_coords on the
+    bucket midpoints (what remapping.py uses); in-between points use the same formula (i * step + step / 2) at
+    their continuous (row, col)."""
+    from _prototypes.cell_remapping.src.utils import _get_ratemap_bucket_midpoints, _check_object_coords
+    h, w = arena_size
+    h = float(np.ravel([h])[0]); w = float(np.ravel([w])[0])
+    if var in (0, 90, 180, 270, 'NO'):
+        _, pos = make_object_ratemap(var, new_size=new_size)
+        hm, wm = _get_ratemap_bucket_midpoints((h, w), new_size, new_size)
+        obj_x, obj_y = _check_object_coords(pos, hm, wm)
+        return obj_y, obj_x
+    r, c = reference_point_rowcol(var, new_size)
+    hs = h / new_size; ws = w / new_size
+    return r * hs + hs / 2, c * ws + ws / 2
+
+
+def generate_grid_yx(arena_height, arena_width, spacing, is_hexagonal=False, is_cylinder=False):
+    """Null grid for the fixed arm, returned as (y, x) pairs - the order single_point_wasserstein(...,
+    use_pos_directly=True) reads (obj_y = p[0], obj_x = p[1]).
+
+    The original generate_grid returns (x, y) pairs (x spans the width) that remapping.py feeds in as (y, x), so the
+    grid is transposed whenever arena height != width, and its disk clip (circle of radius W/2 centred at (W/2, H/2))
+    is not the map's disk. Here: same hexagonal/rectangular lattice as generate_grid, clipped to the ellipse
+    inscribed in [0, W] x [0, H] (the region flat_disk_mask keeps on the rate map), then swapped to (y, x).
+    """
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):
+        pts = np.asarray(generate_grid(arena_height, arena_width, spacing, is_hexagonal=is_hexagonal, is_cylinder=False), dtype=float)
+    if is_cylinder:
+        a = arena_width / 2.0; b = arena_height / 2.0
+        keep = ((pts[:, 0] - a) / a) ** 2 + ((pts[:, 1] - b) / b) ** 2 <= 1.0
+        pts = pts[keep]
+    return [(p[1], p[0]) for p in pts]
                     

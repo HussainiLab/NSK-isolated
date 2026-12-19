@@ -17,7 +17,7 @@ import re
 
 # utils
 # def _sort_filter_centroids_by_field_size(prev, curr, field_sizes_source, field_sizes_target, blobs_map_source, blobs_map_target, centroids_prev, centroids_curr, arena_size):
-def _sort_filter_centroids_by_field_size(rate_map, field_sizes, blobs_map, centroids, arena_size):
+def _sort_filter_centroids_by_field_size(rate_map, field_sizes, blobs_map, centroids, arena_size, fix_area=False):
     height, width = arena_size
     y, x = rate_map.shape
     heightStep = height/y
@@ -75,7 +75,13 @@ def _sort_filter_centroids_by_field_size(rate_map, field_sizes, blobs_map, centr
     for k in np.unique(blobs_map):
         if k != 0:
             row, col = np.where(blobs_map == k)
-            field_area = (len(row) + len(col)) * bin_area
+            if fix_area:
+                # LEC re-analysis fix (opt-in): true area = number of bins x bin area. The original adds the
+                # row and column index counts, i.e. 2x the area, so 22.5 cm^2 acted as 11.25 cm^2
+                # (PAPER_ANALYSIS_DEFINITIONS.md 3.2).
+                field_area = len(row) * bin_area
+            else:
+                field_area = (len(row) + len(col)) * bin_area
             if field_area > largest_field_area:
                     largest_label_id = k
                     largest_field_area = field_area
